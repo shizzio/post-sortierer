@@ -27,7 +27,7 @@ label{display:block;font-size:12px;color:var(--soft)}
 input[type=text],input[type=date]{width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:7px;background:transparent;color:inherit;font:inherit}
 fieldset{border:0;padding:0;margin:14px 0 0}legend{font-weight:600;padding:0}
 .deadline{display:grid;grid-template-columns:auto 160px 1fr;gap:10px;align-items:start;margin-top:8px}
-.deadline small{color:var(--soft)}
+.deadline small{color:var(--soft)}.extra{margin-top:10px;max-width:200px}
 button{margin-top:14px;padding:9px 20px;border:0;border-radius:7px;background:var(--accent);color:#fff;font:inherit;font-weight:600;cursor:pointer}
 @media (max-width:640px){article,.fields{grid-template-columns:1fr}article img{max-width:220px}.deadline{grid-template-columns:auto 1fr}.deadline small{grid-column:2}}
 """
@@ -97,6 +97,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(404, b"Letter is no longer in the inbox")
         name = sortierer.file_name(field("date"), field("sender"), field("subject"), path.suffix)
         deadlines = [field(f"day{i}") for i in form.get("keep", []) if field(f"day{i}")]
+        if field("extra"):
+            deadlines.append(field("extra"))  # typed in by hand
         try:
             target = sortierer.file_letter(path, self.server.archive, field("category"), name, deadlines)
         except ValueError:
@@ -133,7 +135,8 @@ class Handler(BaseHTTPRequestHandler):
 <input type="hidden" name="file" value="{esc(path.name)}">
 <div class="fields">{field("Briefdatum", "date", "date")}{field("Ordner", "category", "text", 'list="categories"')}
 {field("Absender", "sender")}{field("Betreff", "subject")}</div>
-<fieldset><legend>Fristen</legend>{deadlines}</fieldset>
+<fieldset><legend>Fristen</legend>{deadlines}
+<label class="extra">Frist selbst eintragen<input type="date" name="extra"></label></fieldset>
 <button>Ablegen</button></form></article>"""
 
     def page(self, done):

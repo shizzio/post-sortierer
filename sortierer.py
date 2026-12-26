@@ -25,16 +25,24 @@ MONTHS = ["januar", "februar", "märz", "april", "mai", "juni", "juli",
 NUMBERS = {"einem": 1, "einer": 1, "eines": 1, "zwei": 2, "drei": 3, "vier": 4, "sechs": 6}
 
 DATE = r"(\d{2}\.\d{2}\.\d{4})"
+DAY_MONTH = r"(\d{2})\.(\d{2})\.(?!\s?(?:19|20)\d{2}|\d)"  # "bis zum 15.02." without a year
+WEEKDAY = r"(?:montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)"
 # The word(s) right before a date that turn it into a deadline.
 BEFORE_DEADLINE = re.compile(
-    r"(?:\bbis(?:\s+spätestens)?(?:\s+zum)?|\bspätestens(?:\s+(?:am|zum))?|"
-    r"\bfällig\s+(?:am|zum)|\bFrist\b[^.]{0,30}?)\s*(?:den\s+|zum\s+)?" + DATE, re.I)
-# "vom X bis Y" is a period and "gültig bis Y" a validity, neither is a deadline.
-NOT_DEADLINE = re.compile(
-    r"(?:\b(?:vom|von|ab|zwischen)\s+\d{2}\.\d{2}\.(?:\d{4})?|\b(?:gültig|gilt|läuft)\b[^.]{0,30}?)\s*$", re.I)
+    r"(?:\bbis(?:\s+spätestens)?(?:\s+einschließlich)?(?:\s+zum)?|\bspätestens(?:\s+(?:am|zum))?|"
+    r"\bfällig\s+(?:am|zum)|\bFrist\b[^.]{0,30}?)\s*"
+    rf"(?:{WEEKDAY},?\s*)?(?:den\s+|zum\s+)?(?:{DATE}|{DAY_MONTH})", re.I)
+# A date right before "bis" makes a period ("01.01. bis 31.12."), not a deadline ...
+PERIOD_START = re.compile(
+    rf"(?:\d{{1,2}}\.\s?\d{{1,2}}\.(?:\d{{4}})?|\b(?:vom|von)\s+\d{{1,2}}\.|"
+    rf"\b\d{{1,2}}\.\s*(?:{'|'.join(MONTHS)}))\s*$", re.I)
+# ... unless it only dates a document: "Ihre Rechnung vom 05.01. bis zum 20.01. begleichen".
+DOCUMENT_DATE = re.compile(
+    r"(?:(?<!ab)rechnung|schreiben|bescheid|mahnung|antrag|angebot)(?:e?s)?\s+vom\s+[\d.]+\s*$", re.I)
+VALIDITY = re.compile(r"\b(?:gültig|gilt|läuft)\b[^.]{0,30}?\s*$", re.I)
 RELATIVE = re.compile(
     r"\b(?:innerhalb|binnen)\s+(?:von\s+)?(\d{1,3}|einem|einer|eines|zwei|drei|vier|sechs)\s+"
-    r"(Tag|Woche|Monat)", re.I)
+    r"(?:Kalender|Werk|Arbeits)?(Tag|Woche|Monat)", re.I)
 SALUTATION = re.compile(r"^(sehr geehrte|hallo\b|guten tag|liebe[rs]?\b)", re.I)
 REFERENCE_LINE = re.compile(
     r"^(aktenzeichen|az\.?|kundennummer|kunden-nr|rechnungsnummer|vertragsnummer|"
@@ -48,9 +56,11 @@ def normalize_dates(text):
     text = re.sub(rf"\b(\d{{1,2}})\.\s*({month})\s+(\d{{4}})\b",
                   lambda m: f"{int(m[1]):02d}.{MONTHS.index(m[2].lower()) + 1:02d}.{m[3]}",
                   text, flags=re.I)
-    return re.sub(r"\b(\d{1,2})\.\s?(\d{1,2})\.\s?((?:19|20)?\d{2})(?!\d)",
-                  lambda m: f"{int(m[1]):02d}.{int(m[2]):02d}.{m[3] if len(m[3]) == 4 else '20' + m[3]}",
-                  text)
+    text = re.sub(rf"\b(\d{{1,2}})\.\s*({month})\b",  # "15. Februar" without a year
+                  lambda m: f"{int(m[1]):02d}.{MONTHS.index(m[2].lower()) + 1:02d}.", text, flags=re.I)
+    # A two-digit year must be glued to the month, or "bis 15.02. 30 Euro" would mean 2030.
+    return re.sub(r"\b(\d{1,2})\.\s?(\d{1,2})\.(?:\s?((?:19|20)\d{2})|(\d{2}))(?![\d,])",
+                  lambda m: f"{int(m[1]):02d}.{int(m[2]):02d}.{m[3] or '20' + m[4]}", text)
 
 
 def parse_date(text):
@@ -65,6 +75,15 @@ def add_months(day, months):
     year += day.year
     month += 1
     return date(year, month, min(day.day, calendar.monthrange(year, month)[1]))
+
+
+def next_date(day, month, after):
+    """The first day.month. on or after the letter date."""
+    for year in (after.year, after.year + 1):
+        found = parse_date(f"{day}.{month}.{year}")
+        if found and found >= after:
+            return found
+    return None
 
 
 def lines_of(text):
@@ -122,9 +141,14 @@ def deadlines_of(text, written):
     found = {}
     for sentence in sentences_of(text):
         for match in BEFORE_DEADLINE.finditer(sentence):
-            day = parse_date(match[1])
-            if day and not NOT_DEADLINE.search(sentence[:match.start()]):
-                found.setdefault(day, {"date": day.isoformat(), "sentence": sentence, "estimated": False})
+            before = sentence[:match.start()]
+            if VALIDITY.search(before) or (PERIOD_START.search(before) and not DOCUMENT_DATE.search(before)):
+                continue
+            day = parse_date(match[1]) if match[1] else \
+                next_date(match[2], match[3], written) if written else None
+            if day:
+                found.setdefault(day, {"date": day.isoformat(), "sentence": sentence,
+                                       "estimated": not match[1]})
         for match in RELATIVE.finditer(sentence):
             if not written:
                 continue

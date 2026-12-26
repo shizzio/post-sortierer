@@ -51,6 +51,7 @@ The web page listens on `127.0.0.1` only, checks `Host` and `Origin`, uses a for
 ## Limits
 
 - Rules, not understanding: unusual layouts give wrong senders or subjects. That is why you review them first.
+- **Deadlines can be missed.** "None found" does not mean the letter has none; you can type one in by hand.
 - **Deadlines are a reading aid, not legal advice.** Relative deadlines are counted from the letter date and do not consider delivery, weekends or holidays. Always check the letter.
 - Only the first three pages are read.
 - German letters and German interface.

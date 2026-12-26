@@ -46,6 +46,30 @@ class Dates(unittest.TestCase):
                      "Bitte zahlen Sie bis zum 31.02.2027."):
             self.assertEqual(deadlines(text), [], text)
 
+    def test_a_document_date_does_not_hide_the_deadline_after_it(self):
+        self.assertEqual(deadlines("Bitte begleichen Sie unsere Rechnung vom 05.01.2027 bis zum 20.01.2027."),
+                         [("2027-01-20", False)])
+
+    def test_periods_without_vom_or_year_are_not_deadlines(self):
+        for text in ("Abrechnungszeitraum: 01.01.2026 bis 31.12.2026",
+                     "Abrechnung vom 1. Januar bis 31. Dezember 2026.",
+                     "Zeitraum vom 1.1. bis 31.12.2026.",
+                     "Sie waren vom 1. bis zum 31.12.2026 versichert."):
+            self.assertEqual(deadlines(text), [], text)
+
+    def test_more_common_wordings(self):
+        for text in ("Bitte zahlen Sie bis einschließlich 15.04.2027.",
+                     "Wir erwarten Ihre Antwort bis Freitag, den 15.04.2027."):
+            self.assertEqual(deadlines(text), [("2027-04-15", False)], text)
+        for text in ("Bitte zahlen Sie innerhalb von 14 Kalendertagen.",
+                     "Bitte antworten Sie binnen 14 Werktagen."):
+            self.assertEqual(deadlines(text), [("2027-03-15", True)], text)
+
+    def test_dates_without_a_year_mean_the_next_one(self):
+        self.assertEqual(deadlines("Bitte zahlen Sie bis zum 15.04. auf unser Konto."), [("2027-04-15", True)])
+        self.assertEqual(deadlines("Bitte antworten Sie bis zum 15. Februar."), [("2028-02-15", True)])
+        self.assertEqual(deadlines("Bitte zahlen Sie bis zum 15.04. 29,90 Euro."), [("2027-04-15", True)])
+
 
 class Filing(unittest.TestCase):
     def setUp(self):
@@ -108,7 +132,8 @@ class Web(unittest.TestCase):
         self.assertEqual(self.status("/file", form, {"Origin": "http://evil.example"}), 403)
         self.assertEqual(self.status("/file", {**form, "file": "../archive/log.csv"}), 404)
         self.assertTrue((self.inbox / "scan.pdf").exists())
-        self.assertEqual(self.status("/file", form), 200)  # after the redirect
+        self.assertEqual(self.status("/file", {**form, "extra": "2027-05-05"}), 200)  # after the redirect
+        self.assertIn("DTSTART;VALUE=DATE:20270505", (self.archive / "fristen.ics").read_text())
         self.assertTrue((self.archive / "Post" / "2027-01-01 A – B.pdf").exists())
 
 
