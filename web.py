@@ -17,7 +17,7 @@ STYLE = """
 @media (prefers-color-scheme:dark){:root{--bg:#111318;--card:#1a1d24;--line:#2c313b;--text:#e8eaed;--soft:#a0a7b3;--accent:#7c9cff}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,sans-serif}
 main{max-width:980px;margin:0 auto;padding:24px 16px}h1{margin:0 0 4px;font-size:26px}
-.soft{color:var(--soft)}.done{border-left:4px solid #2da44e}.error{border-left:4px solid #d1242f}
+a{color:var(--accent)}.soft{color:var(--soft)}.done{border-left:4px solid #2da44e}.error{border-left:4px solid #d1242f}
 article,.note{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-top:16px}
 article{display:grid;grid-template-columns:200px 1fr;gap:20px}
 article img{width:100%;border:1px solid var(--line);border-radius:6px;background:#fff}
@@ -31,6 +31,22 @@ fieldset{border:0;padding:0;margin:14px 0 0}legend{font-weight:600;padding:0}
 button{margin-top:14px;padding:9px 20px;border:0;border-radius:7px;background:var(--accent);color:#fff;font:inherit;font-weight:600;cursor:pointer}
 @media (max-width:640px){article,.fields{grid-template-columns:1fr}article img{max-width:220px}.deadline{grid-template-columns:auto 1fr}.deadline small{grid-column:2}}
 """
+
+
+TEXT = {
+    "de": dict(intro="{n} Briefe im Eingang. Vorschläge prüfen, dann ablegen. Nichts wird ohne Klick verschoben.",
+               empty="Der Eingang ist leer.", filed="Abgelegt", unreadable="Konnte nicht gelesen werden",
+               keep="Frist übernehmen", day="Fristdatum", estimated="Geschätzt, bitte prüfen.",
+               none="Keine Frist erkannt.", own="Frist selbst eintragen", page="Erste Seite von",
+               date="Briefdatum", folder="Ordner", sender="Absender", subject="Betreff",
+               deadlines="Fristen", button="Ablegen", switch="English", other="en"),
+    "en": dict(intro="{n} letters in the inbox. Check the proposals, then file. Nothing moves without a click.",
+               empty="The inbox is empty.", filed="Filed", unreadable="Could not be read",
+               keep="Keep this deadline", day="Deadline date", estimated="Estimated, please check.",
+               none="No deadline found.", own="Add a deadline yourself", page="First page of",
+               date="Letter date", folder="Folder", sender="Sender", subject="Subject",
+               deadlines="Deadlines", button="File", switch="Deutsch", other="de"),
+}
 
 
 def esc(value):
@@ -62,6 +78,11 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def language(self, query):
+        """?lang= wins, otherwise the browser's first language; German if neither is English."""
+        chosen = query.get("lang", [""])[0] or self.headers.get("Accept-Language", "")[:2].lower()
+        return "en" if chosen == "en" else "de"
+
     def letter(self, name):
         """Only a file that is listed in the inbox right now, never a path from the client."""
         return next((p for p in sortierer.inbox_files(self.server.inbox) if p.name == name), None)
@@ -72,7 +93,8 @@ class Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         query = parse_qs(url.query)
         if url.path == "/":
-            return self.send(200, self.page(query.get("done", [""])[0]).encode("utf-8"))
+            page = self.page(query.get("done", [""])[0], self.language(query))
+            return self.send(200, page.encode("utf-8"))
         if url.path == "/preview":
             path = self.letter(query.get("file", [""])[0])
             if path:
@@ -86,7 +108,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length") or 0)
-        if not self.trusted() or self.path != "/file" or not 0 < length <= 20_000:
+        url = urlsplit(self.path)
+        if not self.trusted() or url.path != "/file" or not 0 < length <= 20_000:
             return self.send(403, b"Forbidden")
         form = parse_qs(self.rfile.read(length).decode("utf-8"))
         field = lambda key: form.get(key, [""])[0].strip()
@@ -95,16 +118,19 @@ class Handler(BaseHTTPRequestHandler):
         path = self.letter(field("file"))
         if not path:
             return self.send(404, b"Letter is no longer in the inbox")
-        name = sortierer.file_name(field("date"), field("sender"), field("subject"), path.suffix)
+        lang = self.language(parse_qs(url.query))
+        written_in = "en" if field("letter_lang") == "en" else "de"  # names follow the letter, not the page
+        name = sortierer.file_name(field("date"), field("sender"), field("subject"), path.suffix, written_in)
         deadlines = [field(f"day{i}") for i in form.get("keep", []) if field(f"day{i}")]
         if field("extra"):
             deadlines.append(field("extra"))  # typed in by hand
         try:
-            target = sortierer.file_letter(path, self.server.archive, field("category"), name, deadlines)
+            target = sortierer.file_letter(path, self.server.archive, field("category"), name, deadlines,
+                                           sortierer.WORDS[written_in]["deadline"])
         except ValueError:
             return self.send(400, b"Invalid date")
         done = quote(str(target.relative_to(self.server.archive)))
-        self.send(303, b"", headers=[("Location", f"/?done={done}")])
+        self.send(303, b"", headers=[("Location", f"/?lang={lang}&done={done}")])
 
     def proposal(self, path):
         key = (path.name, path.stat().st_mtime_ns)  # OCR is slow, read each file once
@@ -112,42 +138,48 @@ class Handler(BaseHTTPRequestHandler):
             self.server.cache[key] = sortierer.propose(path, self.server.rules)
         return self.server.cache[key]
 
-    def card(self, path):
+    def card(self, path, lang):
+        t = TEXT[lang]
         title = f"<h2>{esc(path.name)}</h2>"
         try:
             found = self.proposal(path)
         except Exception as error:
-            return f'<div class="note error">{title}Konnte nicht gelesen werden: {esc(error)}</div>'
+            return f'<div class="note error">{title}{t["unreadable"]}: {esc(error)}</div>'
 
         def field(label, name, kind="text", extra=""):
             return (f'<label>{label}<input type="{kind}" name="{name}" '
                     f'value="{esc(found[name])}" {extra}></label>')
 
         deadlines = "".join(
-            f'<div class="deadline"><input type="checkbox" name="keep" value="{i}" checked aria-label="Frist übernehmen">'
-            f'<input type="date" name="day{i}" value="{esc(d["date"])}" aria-label="Fristdatum">'
-            f'<small>{"<b>Geschätzt, bitte prüfen.</b> " if d["estimated"] else ""}„{esc(d["sentence"][:220])}“</small></div>'
-            for i, d in enumerate(found["deadlines"])) or '<div class="soft">Keine Frist erkannt.</div>'
+            f'<div class="deadline"><input type="checkbox" name="keep" value="{i}" checked aria-label="{t["keep"]}">'
+            f'<input type="date" name="day{i}" value="{esc(d["date"])}" aria-label="{t["day"]}">'
+            f'<small>{"<b>" + t["estimated"] + "</b> " if d["estimated"] else ""}„{esc(d["sentence"][:220])}“</small></div>'
+            for i, d in enumerate(found["deadlines"])) or f'<div class="soft">{t["none"]}</div>'
         return f"""<article>
-<img src="/preview?file={quote(path.name)}" alt="Erste Seite von {esc(path.name)}">
-<form method="post" action="/file">{title}
+<img src="/preview?file={quote(path.name)}" alt="{t["page"]} {esc(path.name)}">
+<form method="post" action="/file?lang={lang}">{title}
 <input type="hidden" name="token" value="{self.server.token}">
 <input type="hidden" name="file" value="{esc(path.name)}">
-<div class="fields">{field("Briefdatum", "date", "date")}{field("Ordner", "category", "text", 'list="categories"')}
-{field("Absender", "sender")}{field("Betreff", "subject")}</div>
-<fieldset><legend>Fristen</legend>{deadlines}
-<label class="extra">Frist selbst eintragen<input type="date" name="extra"></label></fieldset>
-<button>Ablegen</button></form></article>"""
+<input type="hidden" name="letter_lang" value="{found["language"]}">
+<div class="fields">{field(t["date"], "date", "date")}{field(t["folder"], "category", "text", 'list="categories"')}
+{field(t["sender"], "sender")}{field(t["subject"], "subject")}</div>
+<fieldset><legend>{t["deadlines"]}</legend>{deadlines}
+<label class="extra">{t["own"]}<input type="date" name="extra"></label></fieldset>
+<button>{t["button"]}</button></form></article>"""
 
-    def page(self, done):
+    def page(self, done, lang):
+        t = TEXT[lang]
         files = sortierer.inbox_files(self.server.inbox)
-        cards = "".join(self.card(p) for p in files) or '<div class="note">Der Eingang ist leer.</div>'
-        notice = f'<div class="note done" role="status">Abgelegt: {esc(done)}</div>' if done else ""
-        categories = "".join(f'<option value="{esc(c)}">' for c in [*self.server.rules, "Sonstiges"])
-        return f"""<!doctype html><html lang="de"><head><meta charset="utf-8">
+        cards = "".join(self.card(p, lang) for p in files) or f'<div class="note">{t["empty"]}</div>'
+        notice = f'<div class="note done" role="status">{t["filed"]}: {esc(done)}</div>' if done else ""
+        names = [c for code, rules in self.server.rules.items()
+                 for c in [*rules, sortierer.WORDS[code]["other"]]]
+        categories = "".join(f'<option value="{esc(c)}">' for c in names)
+        return f"""<!doctype html><html lang="{lang}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Post-Sortierer</title>
 <style>{STYLE}</style></head><body><main><h1>📬 Post-Sortierer</h1>
-<div class="soft">{len(files)} Briefe im Eingang. Vorschläge prüfen, dann ablegen. Nichts wird ohne Klick verschoben.</div>
+<div class="soft">{t["intro"].format(n=len(files))}
+<a href="/?lang={t["other"]}">{t["switch"]}</a></div>
 <datalist id="categories">{categories}</datalist>{notice}{cards}</main></body></html>"""
 
 

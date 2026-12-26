@@ -1,6 +1,14 @@
 {
-  "Rechnungen": ["rechnung", "mahnung", "zahlbar", "offener betrag", "zahlungserinnerung"],
-  "Versicherung": ["versicherung", "police", "versicherungsschein", "beitragsrechnung", "schadensfall"],
-  "Behörden": ["bescheid", "bürgeramt", "finanzamt", "widerspruch", "behörde", "rechtsbehelf"],
-  "Wohnen": ["miete", "mietvertrag", "nebenkosten", "hausverwaltung", "stromlieferung", "stadtwerke", "vermieter"]
+  "de": {
+    "Rechnungen": ["rechnung", "mahnung", "zahlbar", "offener betrag", "zahlungserinnerung"],
+    "Versicherung": ["versicherung", "police", "versicherungsschein", "beitragsrechnung", "schadensfall"],
+    "Behörden": ["bescheid", "bürgeramt", "finanzamt", "widerspruch", "behörde", "rechtsbehelf"],
+    "Wohnen": ["miete", "mietvertrag", "nebenkosten", "hausverwaltung", "stromlieferung", "stadtwerke", "vermieter"]
+  },
+  "en": {
+    "Invoices": ["invoice", "payment reminder", "amount due", "overdue", "outstanding balance"],
+    "Insurance": ["insurance", "policy", "premium", "claim", "insured"],
+    "Authorities": ["council", "tax office", "appeal", "notice of decision", "department", "permit"],
+    "Housing": ["rent", "landlord", "lease", "tenancy", "electricity", "energy", "utility"]
+  }
 }

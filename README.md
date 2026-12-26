@@ -1,6 +1,6 @@
 # Post-Sortierer
 
-Sorts scanned German letters. Drop scans into a folder, check the proposals in your browser, click once: the letter gets a clear file name, lands in the right folder, and its deadlines go into a calendar file.
+Sorts scanned letters in **German and English**. Drop scans into a folder, check the proposals in your browser, click once: the letter gets a clear file name, lands in the right folder, and its deadlines go into a calendar file.
 
 Everything runs on your own computer. No cloud, no account, no AI service.
 
@@ -10,8 +10,9 @@ Everything runs on your own computer. No cloud, no account, no AI service.
 
 - **Reads** PDFs and images. Uses the PDF text layer if there is one, otherwise OCR with Tesseract (also for crooked scans).
 - **Proposes** letter date, sender, subject and folder. File names look like `2027-01-11 Stadtwerke Beispielhausen – Jahresrechnung Stromlieferung 2026.pdf`.
-- **Finds deadlines**, both fixed ("bis zum 15.02.2027") and relative ("innerhalb von 14 Tagen"), and shows the sentence each one came from.
-- **Ignores look-alikes** such as birth dates, "Ihr Schreiben vom …", service periods and "gültig bis".
+- **Finds deadlines**, both fixed ("bis zum 15.02.2027", "due by 16 February 2027") and relative ("innerhalb von 14 Tagen", "within fourteen (14) days"), and shows the sentence each one came from.
+- **Ignores look-alikes** such as birth dates, "Ihr Schreiben vom …", "your letter dated …", service periods and "valid until".
+- **Speaks both languages:** the review page follows your browser language and has a switch. Folder names follow the language of the letter.
 - **Files safely:** nothing moves without your click, nothing is overwritten or deleted, and every move is written to `log.csv`.
 - **Exports** deadlines to `fristen.ics` for any calendar app.
 
@@ -22,7 +23,7 @@ Needs Python 3.9+ and [Tesseract](https://github.com/tesseract-ocr/tesseract) wi
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
-python make_samples.py   # five invented letters in data/inbox
+python make_samples.py   # seven invented letters (German and English) in data/inbox
 python web.py            # http://127.0.0.1:8765
 ```
 
@@ -54,7 +55,8 @@ The web page listens on `127.0.0.1` only, checks `Host` and `Origin`, uses a for
 - **Deadlines can be missed.** "None found" does not mean the letter has none; you can type one in by hand.
 - **Deadlines are a reading aid, not legal advice.** Relative deadlines are counted from the letter date and do not consider delivery, weekends or holidays. Always check the letter.
 - Only the first three pages are read.
-- German letters and German interface.
+- German and English only.
+- A date like `04/05/2027` can be read two ways. The earlier day is taken and marked as estimated.
 
 ## License
 

@@ -71,6 +71,48 @@ class Dates(unittest.TestCase):
         self.assertEqual(deadlines("Bitte zahlen Sie bis zum 15.04. 29,90 Euro."), [("2027-04-15", True)])
 
 
+class English(unittest.TestCase):
+    def test_letter_date(self):
+        for line in ("Date: 5 January 2027", "January 5, 2027", "Samplewood, 5th of January 2027",
+                     "Jan. 5, 2027", "2027-01-05"):
+            self.assertEqual(sortierer.letter_date(f"Sample Ltd\n{line}"), date(2027, 1, 5), line)
+        self.assertIsNone(sortierer.letter_date("Date of birth: 5 May 1980\nYour letter dated 2 February 2027"))
+
+    def test_deadlines(self):
+        for text in ("Please pay by 20 April 2027.",
+                     "Please reply no later than April 20th, 2027.",
+                     "Payment is due on Tuesday, 20 April 2027.",
+                     "Due date: 2027-04-20",
+                     "Return the form on or before 20/04/2027.",
+                     "Please pay your invoice dated 5 January 2027 by 20 April 2027."):
+            self.assertEqual(deadlines(text), [("2027-04-20", False)], text)
+        self.assertEqual(deadlines("Please pay by April 20."), [("2027-04-20", True)])
+
+    def test_relative_deadlines(self):
+        for text in ("Please pay within 14 days.", "Please pay within fourteen (14) days.",
+                     "Reply within two weeks.", "Pay within 14 calendar days."):
+            self.assertEqual(deadlines(text), [("2027-03-15", True)], text)
+        self.assertEqual(deadlines("You may appeal within a month."), [("2027-04-01", True)])
+
+    def test_periods_and_other_dates_are_not_deadlines(self):
+        for text in ("Your statement covers 1 January 2027 to 31 December 2027.",
+                     "Billing period from 1 January 2027 until 31 December 2027.",
+                     "This card is valid until 31 December 2029.",
+                     "Your cover runs until 31 December 2027.",
+                     "You were born on 5 May 1980.",
+                     "You may 3 times ask for a copy."):
+            self.assertEqual(deadlines(text), [], text)
+
+    def test_the_quoted_sentence_is_the_letter_text(self):
+        for text in ("Please pay by 16 February 2027.", "Please pay by 04/05/2027.",
+                     "Bitte zahlen Sie bis zum 31. Januar 2027."):
+            found = sortierer.deadlines_of(f"Hello. {text} Thank you.", date(2027, 1, 1))
+            self.assertEqual([d["sentence"] for d in found], [text])
+
+    def test_ambiguous_slash_date_takes_the_earlier_day_and_says_so(self):
+        self.assertEqual(deadlines("Please pay by 04/05/2027."), [("2027-04-05", True)])
+
+
 class Filing(unittest.TestCase):
     def setUp(self):
         self.folder = Path(tempfile.mkdtemp())
@@ -136,6 +178,15 @@ class Web(unittest.TestCase):
         self.assertIn("DTSTART;VALUE=DATE:20270505", (self.archive / "fristen.ics").read_text())
         self.assertTrue((self.archive / "Post" / "2027-01-01 A – B.pdf").exists())
 
+    def test_page_in_both_languages(self):
+        def page(path, headers={}):
+            with urllib.request.urlopen(urllib.request.Request(self.url + path, headers=headers)) as reply:
+                return reply.read().decode()
+        self.assertIn("Vorschläge prüfen", page("/"))
+        self.assertIn("Check the proposals", page("/", {"Accept-Language": "en-GB,en;q=0.9"}))
+        self.assertIn("Check the proposals", page("/?lang=en"))
+        self.assertIn("Vorschläge prüfen", page("/?lang=de", {"Accept-Language": "en"}))
+
 
 @unittest.skipUnless(shutil.which("tesseract"), "tesseract not installed")
 class SampleLetters(unittest.TestCase):
@@ -146,11 +197,14 @@ class SampleLetters(unittest.TestCase):
             rules = sortierer.load_rules()
             found = [sortierer.propose(path, rules) for path in sortierer.inbox_files(inbox)]
         self.assertEqual([f["category"] for f in found],
-                         ["Wohnen", "Versicherung", "Behörden", "Wohnen", "Rechnungen"])
+                         ["Wohnen", "Versicherung", "Behörden", "Wohnen", "Rechnungen", "Housing", "Insurance"])
+        self.assertEqual([f["language"] for f in found], ["de"] * 5 + ["en"] * 2)
         self.assertEqual([f["date"] for f in found],
-                         ["2027-01-11", "2027-01-04", "2027-01-18", "2027-01-07", "2027-01-20"])
+                         ["2027-01-11", "2027-01-04", "2027-01-18", "2027-01-07", "2027-01-20",
+                          "2027-01-12", "2027-01-08"])
         self.assertEqual([[d["date"] for d in f["deadlines"]] for f in found],
-                         [["2027-02-15"], ["2027-01-18"], ["2027-02-18"], ["2027-01-31"], ["2027-02-03"]])
+                         [["2027-02-15"], ["2027-01-18"], ["2027-02-18"], ["2027-01-31"], ["2027-02-03"],
+                          ["2027-02-16"], ["2027-01-22"]])
         self.assertEqual(found[4]["sender"], "Fitnessclub Hantelhausen")
         self.assertEqual(found[4]["subject"], "Mahnung zur Mitgliedsrechnung")
 

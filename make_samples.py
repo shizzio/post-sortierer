@@ -29,16 +29,33 @@ LETTERS = {
                       "leider ist Ihr Beitrag noch offen. Bitte zahlen Sie 29,90 Euro\n"
                       "bis zum 03.02.2027."),
 }
+ENGLISH_RECIPIENT = "Jane Sample\n1 Sample Street\nSamplewood"
+
+ENGLISH_LETTERS = {
+    "scan_0006.pdf": ("Samplewood Energy Ltd · 4 Example Road · Samplewood", "12 January 2027",
+                      "Electricity invoice for 2026",
+                      "your electricity use from 1 January 2026 to 31 December 2026 leaves an amount\n"
+                      "due of 48.10 pounds. Please pay by 16 February 2027."),
+    "scan_0007.pdf": ("Placeholder Insurance Inc. · 10 Demo Street · Faketown", "January 8, 2027",
+                      "Policy renewal premium",
+                      "your annual insurance premium is 120.00 dollars. Please pay it within\n"
+                      "fourteen (14) days of the date of this letter."),
+}
 SCANNED = {"scan_0005.pdf"}  # saved as a slightly crooked picture, so OCR has to read it
 
 
-def letter(sender, written, subject, body):
+def letter(sender, written, subject, body, english=False):
+    if english:
+        recipient, dateline = ENGLISH_RECIPIENT, f"Samplewood, {written}"
+        text = f"Dear Ms Sample,\n\n{body}\n\nKind regards"
+    else:
+        recipient, dateline = RECIPIENT, f"Beispielhausen, den {written}"
+        text = f"Sehr geehrte Frau Mustermann,\n\n{body}\n\nMit freundlichen Grüßen"
     document = fitz.open()
     page = document.new_page()  # A4
-    blocks = [(70, sender, 9), (130, RECIPIENT, 11), (230, f"Beispielhausen, den {written}", 11),
-              (280, subject, 14), (330, f"Sehr geehrte Frau Mustermann,\n\n{body}\n\nMit freundlichen Grüßen", 11)]
-    for top, text, size in blocks:
-        for number, line in enumerate(text.split("\n")):
+    blocks = [(70, sender, 9), (130, recipient, 11), (230, dateline, 11), (280, subject, 14), (330, text, 11)]
+    for top, block, size in blocks:
+        for number, line in enumerate(block.split("\n")):
             page.insert_text((70, top + number * size * 1.5), line, fontsize=size)
     return document
 
@@ -56,7 +73,9 @@ def make(inbox):
     for name, parts in LETTERS.items():
         document = letter(*parts)
         (scanned(document) if name in SCANNED else document).save(inbox / name, deflate=True)
-    return len(LETTERS)
+    for name, parts in ENGLISH_LETTERS.items():
+        letter(*parts, english=True).save(inbox / name, deflate=True)
+    return len(LETTERS) + len(ENGLISH_LETTERS)
 
 
 if __name__ == "__main__":
