@@ -43,7 +43,8 @@ WEEKDAY = (r"(?:montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|"
 BEFORE_DEADLINE = re.compile(
     r"(?:\bbis(?:\s+spätestens)?(?:\s+einschließlich)?(?:\s+zum)?|\bspätestens(?:\s+(?:am|zum))?|"
     r"\bfällig\s+(?:am|zum)|\bFrist\b[^.]{0,30}?|"
-    r"\b(?:by|before|until|no\s+later\s+than|not\s+later\s+than|on\s+or\s+before)(?:\s+the)?|"
+    r"\b(?:by|before|until|no\s+later\s+than|not\s+later\s+than|on\s+or\s+before)"
+    r"(?:\s+(?:\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm)|close\s+of\s+business)\s+on)?(?:\s+the)?|"
     r"\bdue(?:\s+date)?(?:\s+(?:on|by))?:?(?:\s+the)?|\bdeadline\b[^.]{0,30}?)\s*"
     rf"(?:{WEEKDAY},?\s*)?(?:den\s+|zum\s+)?(?:{DATE}|{DAY_MONTH})", re.I)
 # A date right before "bis"/"until" makes a period ("01.01. bis 31.12."), not a deadline ...
@@ -53,12 +54,16 @@ PERIOD_START = re.compile(
 # ... unless it only dates a document: "Ihre Rechnung vom 05.01. bis zum 20.01. begleichen".
 DOCUMENT_DATE = re.compile(
     r"(?:(?<!ab)rechnung|schreiben|bescheid|mahnung|antrag|angebot)(?:e?s)?\s+vom\s+[\d.]+\s*$", re.I)
-VALIDITY = re.compile(r"\b(?:gültig|gilt|läuft|valid|expires?|runs?|covered)\b[^.]{0,30}?\s*$", re.I)
+VALIDITY = re.compile(r"\b(?:gültig|gilt|läuft|valid|expires?|runs?|covered)\b[^.,]{0,30}?\s*$", re.I)
 RELATIVE = re.compile(
     r"\b(?:innerhalb|binnen|within)\s+(?:von\s+|a\s+period\s+of\s+)?"
     r"(?:[a-z-]+\s+\((?=\d))?"  # "fourteen (14) days"
     rf"(\d{{1,3}}|(?:{'|'.join(NUMBERS)})\b)\)?\s+"
     r"(?:Kalender|Werk|Arbeits|calendar\s+|business\s+|working\s+)?(Tag|Woche|Monat|day|week|month)", re.I)
+# "You have 30 days from the date of this letter to appeal."
+DAYS_FROM = re.compile(
+    rf"\byou\s+have\s+(\d{{1,3}}|(?:{'|'.join(NUMBERS)})\b)\s+(?:calendar\s+|business\s+|working\s+)?"
+    r"(day|week|month)s?\s+(?=to\b|from\b)", re.I)
 SALUTATION = re.compile(r"^(sehr geehrte|hallo\b|guten tag|liebe[rs]?\b|dear\b|to whom|hello\b|hi\b)", re.I)
 REFERENCE_LINE = re.compile(
     r"^(aktenzeichen|az\.?|kundennummer|kunden-nr|rechnungsnummer|vertragsnummer|"
@@ -79,7 +84,9 @@ def read_slash(match):
 
 
 def ambiguous_dates(text):
-    return {f"{d:02d}.{m:02d}.{y}" for d, m, y, unsure in map(read_slash, SLASH_DATE.finditer(text)) if unsure}
+    """The dates that could be read two ways, mapped to their other reading."""
+    return {f"{d:02d}.{m:02d}.{y}": f"{m:02d}.{d:02d}.{y}"
+            for d, m, y, unsure in map(read_slash, SLASH_DATE.finditer(text)) if unsure}
 
 
 def normalize_english(text):
@@ -104,13 +111,14 @@ def normalize_english(text):
 
 def normalize_dates(text):
     """Rewrite every German or English date to DD.MM.YYYY so one pattern finds them all."""
-    text = normalize_english(unicodedata.normalize("NFC", text))
+    text = unicodedata.normalize("NFC", text)
     month = "|".join(MONTHS)
     text = re.sub(rf"\b(\d{{1,2}})\.\s*({month})\s+(\d{{4}})\b",
                   lambda m: f"{int(m[1]):02d}.{MONTHS.index(m[2].lower()) + 1:02d}.{m[3]}",
                   text, flags=re.I)
     text = re.sub(rf"\b(\d{{1,2}})\.\s*({month})\b",  # "15. Februar" without a year
                   lambda m: f"{int(m[1]):02d}.{MONTHS.index(m[2].lower()) + 1:02d}.", text, flags=re.I)
+    text = normalize_english(text)
     # A two-digit year must be glued to the month, or "bis 15.02. 30 Euro" would mean 2030.
     return re.sub(r"\b(\d{1,2})\.\s?(\d{1,2})\.(?:\s?((?:19|20)\d{2})|(\d{2}))(?![\d,])",
                   lambda m: f"{int(m[1]):02d}.{int(m[2]):02d}.{m[3] or '20' + m[4]}", text)
@@ -209,16 +217,18 @@ def deadlines_of(text, written):
         sentence = normalize_dates(quote)  # for matching only; the page shows the original
         for match in BEFORE_DEADLINE.finditer(sentence):
             before = sentence[:match.start()]
-            period = match[0].lower().startswith(("bis", "until")) and \
-                PERIOD_START.search(before) and not DOCUMENT_DATE.search(before)
-            if period or VALIDITY.search(before):
+            # Only "bis"/"until" can end a period or a validity; "pay by" never does.
+            if match[0].lower().startswith(("bis", "until")) and (
+                    VALIDITY.search(before) or PERIOD_START.search(before) and not DOCUMENT_DATE.search(before)):
                 continue
             day = parse_date(match[1]) if match[1] else \
                 next_date(match[2], match[3], written) if written else None
+            if day and written and day < written and match[1] in unsure:
+                day = parse_date(unsure[match[1]]) or day  # a deadline is not older than its letter
             if day:
                 found.setdefault(day, {"date": day.isoformat(), "sentence": quote,
                                        "estimated": not match[1] or match[1] in unsure})
-        for match in RELATIVE.finditer(sentence):
+        for match in [*RELATIVE.finditer(sentence), *DAYS_FROM.finditer(sentence)]:
             if not written:
                 continue
             count = NUMBERS.get(match[1].lower()) or int(match[1])

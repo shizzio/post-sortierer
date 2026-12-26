@@ -109,6 +109,23 @@ class English(unittest.TestCase):
             found = sortierer.deadlines_of(f"Hello. {text} Thank you.", date(2027, 1, 1))
             self.assertEqual([d["sentence"] for d in found], [text])
 
+    def test_words_around_a_deadline_do_not_hide_it(self):
+        # no year in the letter, so the year is an estimate
+        self.assertEqual(deadlines("Bitte zahlen Sie bis zum 15. April 29,90 Euro."), [("2027-04-15", True)])
+        for text in ("Damit Ihr Vertrag gültig bleibt, zahlen Sie bis zum 15.04.2027.",
+                     "To stay covered, please pay by 15 April 2027.",
+                     "Please reply by 5pm on 15 April 2027.",
+                     "Please reply by close of business on 15 April 2027."):
+            self.assertEqual(deadlines(text), [("2027-04-15", False)], text)
+
+    def test_days_from_the_date_of_the_letter(self):
+        self.assertEqual(deadlines("You have 30 days from the date of this letter to appeal."),
+                         [("2027-03-31", True)])
+        self.assertEqual(deadlines("You have 2 months of rent outstanding."), [])
+
+    def test_ambiguous_date_is_never_before_the_letter(self):
+        self.assertEqual(deadlines("Please pay by 10/02/2027.", date(2027, 9, 3)), [("2027-10-02", True)])
+
     def test_ambiguous_slash_date_takes_the_earlier_day_and_says_so(self):
         self.assertEqual(deadlines("Please pay by 04/05/2027."), [("2027-04-05", True)])
 
@@ -177,6 +194,15 @@ class Web(unittest.TestCase):
         self.assertEqual(self.status("/file", {**form, "extra": "2027-05-05"}), 200)  # after the redirect
         self.assertIn("DTSTART;VALUE=DATE:20270505", (self.archive / "fristen.ics").read_text())
         self.assertTrue((self.archive / "Post" / "2027-01-01 A – B.pdf").exists())
+
+    def test_filing_an_english_letter(self):
+        form = {"token": self.server.token, "file": "scan.pdf", "category": "Housing", "letter_lang": "en",
+                "date": "", "sender": "A", "subject": "B", "extra": "2027-05-05"}
+        data = urllib.parse.urlencode(form).encode()
+        with urllib.request.urlopen(urllib.request.Request(self.url + "/file?lang=en", data)) as reply:
+            self.assertIn("lang=en", reply.url)
+        self.assertTrue((self.archive / "Housing" / "undated A – B.pdf").exists())
+        self.assertIn("SUMMARY:Deadline: undated A", (self.archive / "fristen.ics").read_text())
 
     def test_page_in_both_languages(self):
         def page(path, headers={}):
