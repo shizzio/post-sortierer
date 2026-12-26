@@ -1,0 +1,6 @@
+{
+  "Rechnungen": ["rechnung", "mahnung", "zahlbar", "offener betrag", "zahlungserinnerung"],
+  "Versicherung": ["versicherung", "police", "versicherungsschein", "beitragsrechnung", "schadensfall"],
+  "Behörden": ["bescheid", "bürgeramt", "finanzamt", "widerspruch", "behörde", "rechtsbehelf"],
+  "Wohnen": ["miete", "mietvertrag", "nebenkosten", "hausverwaltung", "stromlieferung", "stadtwerke", "vermieter"]
+}
